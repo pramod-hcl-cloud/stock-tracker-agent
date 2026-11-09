@@ -617,7 +617,34 @@ def analyze_quant_signals(df: pd.DataFrame, asset_key: str, meta: dict = None) -
     else:
         verdict = "STRONG SELL / CAPITAL PRESERVATION"
         action_color = "#DC2626"
-        recommended_action = "Protect capital; downside trend structure intact across key moving averages."
+    # -------------------------------------------------------------
+    # 6. Risk-Adjusted Return Metric: Sharpe Ratio (Annualized)
+    # -------------------------------------------------------------
+    # Annualized Sharpe = (Annualized Return - Risk Free Rate) / Annualized Volatility
+    # 252 trading days per year, 4.0% annualized risk-free benchmark (Rf = 0.04)
+    daily_returns = df['Close'].pct_change().dropna()
+    if len(daily_returns) >= 5 and float(daily_returns.std()) > 1e-8:
+        ann_return = float(daily_returns.mean()) * 252.0
+        ann_volatility = float(daily_returns.std()) * np.sqrt(252.0)
+        rf_rate = 0.04  # 4% annualized risk-free rate
+        sharpe_ratio = (ann_return - rf_rate) / ann_volatility
+    else:
+        ann_return = 0.0
+        ann_volatility = 0.0
+        sharpe_ratio = 0.0
+
+    if sharpe_ratio >= 1.5:
+        sharpe_label = "Exceptional"
+        sharpe_badge_color = "#059669"  # Emerald Green
+    elif sharpe_ratio >= 1.0:
+        sharpe_label = "Strong"
+        sharpe_badge_color = "#2563EB"  # Royal Blue
+    elif sharpe_ratio >= 0.0:
+        sharpe_label = "Moderate"
+        sharpe_badge_color = "#D97706"  # Amber
+    else:
+        sharpe_label = "Negative"
+        sharpe_badge_color = "#E11D48"  # Rose Red
 
     return {
         "asset_key": asset_key,
@@ -654,5 +681,10 @@ def analyze_quant_signals(df: pd.DataFrame, asset_key: str, meta: dict = None) -
         "verdict": verdict,
         "action_color": action_color,
         "recommended_action": recommended_action,
+        "sharpe_ratio": sharpe_ratio,
+        "sharpe_label": sharpe_label,
+        "sharpe_badge_color": sharpe_badge_color,
+        "ann_return": ann_return * 100.0,
+        "ann_volatility": ann_volatility * 100.0,
         "last_bar_date": df.index[-1].strftime("%Y-%m-%d"),
     }

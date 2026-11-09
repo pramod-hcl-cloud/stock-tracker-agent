@@ -77,7 +77,11 @@ def run_tests():
         signals = analyze_quant_signals(df, asset_key, meta)
         assert "verdict" in signals, "Signals missing verdict!"
         assert "macd_state" in signals, "Signals missing macd_state!"
+        assert "sharpe_ratio" in signals, "Signals missing sharpe_ratio!"
+        assert "sharpe_label" in signals, "Signals missing sharpe_label!"
+        assert "ann_volatility" in signals, "Signals missing ann_volatility!"
         print(f"  ✓ Quant Signal: Stance={signals['verdict']}, Score={signals['quant_score']}%, Crossover={signals['crossover_event']}")
+        print(f"  ✓ Sharpe Ratio (Ann.): {signals['sharpe_ratio']:+.2f} ({signals['sharpe_label']}), Volatility: {signals['ann_volatility']:.1f}%")
 
         # 3. Test unified Plotly figure generation (light theme)
         fig = create_financial_dashboard_figure(df, asset_key, meta)

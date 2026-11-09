@@ -673,7 +673,7 @@ try:
     target_curr = meta["target_currency"]
     
     st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
-    m_col1, m_col2, m_col3, m_col4, m_col5 = st.columns(5)
+    m_col1, m_col2, m_col3, m_col4, m_col5, m_col6 = st.columns(6)
     
     with m_col1:
         st.markdown(
@@ -716,6 +716,18 @@ try:
             f'<div class="stat-pill">'
             f'<div class="stat-pill-label">MACD Momentum</div>'
             f'<div class="stat-pill-value">{curr_sym}{signals["macd"]:+.2f}</div>'
+            f'</div>',
+            unsafe_allow_html=True
+        )
+
+    with m_col6:
+        sharpe_val = signals["sharpe_ratio"]
+        sharpe_lbl = signals["sharpe_label"]
+        sharpe_col = signals["sharpe_badge_color"]
+        st.markdown(
+            f'<div class="stat-pill">'
+            f'<div class="stat-pill-label">Sharpe Ratio (Ann.)</div>'
+            f'<div class="stat-pill-value" style="color: {sharpe_col};">{sharpe_val:+.2f} <span style="font-size: 0.68rem; font-weight: 400; color: {sharpe_col};">({sharpe_lbl})</span></div>'
             f'</div>',
             unsafe_allow_html=True
         )
@@ -773,6 +785,7 @@ with st.sidebar:
     - `Signal Line` = 9-period EMA of MACD
     - `Histogram` = `MACD` - `Signal Line`
     - `RSI` = 14-period Wilder Smoothed
+    - `Sharpe Ratio` = (Ann. Return - 4.0% Rf) / Ann. Volatility
     """)
 
     if st.button("🔄 Clear Cache & Refresh Quotes"):

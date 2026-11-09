@@ -143,6 +143,11 @@ def render_vertex_agent_markdown(signals: dict, meta: dict) -> str:
 4. **Institutional Volume Confirmation**:
    - {vol_commentary}
 
+5. **Risk-Adjusted Return Profile (Sharpe Ratio)**:
+   - **Annualized Sharpe Ratio**: `{signals.get('sharpe_ratio', 0.0):+.2f}` ({signals.get('sharpe_label', 'N/A')})
+   - **Annualized Volatility (σ)**: `{signals.get('ann_volatility', 0.0):.1f}%` | **Annualized Return**: `{signals.get('ann_return', 0.0):+.1f}%`
+   - **Benchmark Hurdle Rate**: `4.0% annualized risk-free rate (Rf = 0.04)`
+
 ---
 
 #### 🛡️ Quantitative Risk Boundaries & Key Price Levels ({curr_sym} {target_curr})
@@ -150,6 +155,7 @@ def render_vertex_agent_markdown(signals: dict, meta: dict) -> str:
 | Technical Boundary Marker | Price Level ({target_curr}) | Quantitative Rationale |
 | :--- | :--- | :--- |
 | **Current Market Price** | **{curr_sym}{price:,.2f} {target_curr}** | Change: `{sign}{curr_sym}{chg_abs:.2f} ({sign}{chg_pct:.2f}%)` |
+| **Sharpe Ratio (Ann. / Rf=4%)** | **{signals.get('sharpe_ratio', 0.0):+.2f} ({signals.get('sharpe_label', 'N/A')})** | Annualized Return: {signals.get('ann_return', 0.0):+.1f}%, Volatility: {signals.get('ann_volatility', 0.0):.1f}% |
 | **Dynamic Support (EMA 12 / 26)** | **{curr_sym}{ema12:,.2f} / {curr_sym}{ema26:,.2f}** | Primary dynamic moving average support band |
 | **Tactical Swing Support** | **{curr_sym}{sup:,.2f} {target_curr}** | 15-day local structural swing floor |
 | **Overhead Swing Resistance** | **{curr_sym}{res:,.2f} {target_curr}** | 15-day local structural swing ceiling |
