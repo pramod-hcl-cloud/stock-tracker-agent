@@ -1,22 +1,24 @@
 """
 AlphaQuant Intelligence Terminal | Minimalist Light-Mode Quantitative Dashboard
-Configured for:
-- India Equities (HDFCBANK, HCLTECH, TITAN) -> Displayed in Native INR (₹)
-- Forex Exchange Pair (CAD to INR) -> Displayed in Native INR (₹ per 1 CAD)
-- Canada Equities (Shopify) -> Displayed in Native CAD ($)
-- US Equities (Berkshire Hathaway, AAPL, United Healthcare) -> Displayed in CAD Hedged ($)
+Configured for dynamic multi-currency asset tracking:
+- India Equities (e.g. HDFCBANK, HCLTECH, TITAN) -> Native INR (₹)
+- Forex Exchange Pairs (e.g. CAD to INR) -> Native INR (₹ per 1 CAD)
+- Canada Equities (e.g. Shopify) -> Native CAD ($)
+- US Equities (e.g. Berkshire Hathaway, AAPL, United Healthcare) -> CAD Hedged ($)
+- User-Added Custom Equities -> Dynamic Currency & Hedging configuration
 """
 
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 from datetime import datetime
 
 from quant_engine import (
-    TRACKED_STOCKS,
+    DEFAULT_STOCKS,
     fetch_stock_data,
     get_all_overview_tiles,
     analyze_quant_signals,
-    get_usdcad_fx_rate
+    create_stock_config
 )
 from charts import create_financial_dashboard_figure
 from agent_summary import render_vertex_agent_markdown
@@ -31,6 +33,25 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed"
 )
+
+
+# =============================================================================
+# INITIALIZE SESSION STATE FOR DYNAMIC ASSET PORTFOLIO
+# =============================================================================
+if "portfolio_stocks" not in st.session_state:
+    st.session_state.portfolio_stocks = dict(DEFAULT_STOCKS)
+
+if "selected_asset" not in st.session_state:
+    st.session_state.selected_asset = "HDFCBANK"
+
+if "scroll_to_analysis" not in st.session_state:
+    st.session_state.scroll_to_analysis = False
+
+
+# Validate that selected_asset exists in current portfolio
+if st.session_state.selected_asset not in st.session_state.portfolio_stocks:
+    available = list(st.session_state.portfolio_stocks.keys())
+    st.session_state.selected_asset = available[0] if available else None
 
 
 # =============================================================================
@@ -85,7 +106,7 @@ p, span, label {
     align-items: flex-end;
     border-bottom: 1px solid #F1F5F9;
     padding-bottom: 1rem;
-    margin-bottom: 1.5rem;
+    margin-bottom: 1.2rem;
 }
 
 .brand-title {
@@ -119,20 +140,45 @@ p, span, label {
     letter-spacing: 0.02em;
 }
 
+/* Action Controls Bar */
+.action-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1.2rem;
+    padding: 0.5rem 0;
+}
+
+.action-bar-title {
+    font-size: 1.05rem;
+    font-weight: 400;
+    color: #334155;
+    letter-spacing: -0.01em;
+}
+
+/* Interactive Stock Tiles */
 .stock-tile {
     background: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 12px;
     padding: 16px 18px;
-    margin-bottom: 16px;
+    margin-bottom: 8px;
     box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.03);
     transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    cursor: pointer;
+    user-select: none;
 }
 
 .stock-tile:hover {
-    border-color: #CBD5E1;
-    box-shadow: 0 6px 16px -2px rgba(0, 0, 0, 0.06);
+    border-color: #2563EB;
+    box-shadow: 0 6px 18px -2px rgba(37, 99, 235, 0.08);
     transform: translateY(-2px);
+}
+
+.stock-tile.active-tile {
+    border-color: #2563EB !important;
+    background: #F8FAFC !important;
+    box-shadow: 0 0 0 1px #2563EB, 0 4px 12px rgba(37, 99, 235, 0.08) !important;
 }
 
 .tile-top {
@@ -154,6 +200,10 @@ p, span, label {
     font-weight: 300;
     color: #64748B;
     margin-top: 1px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 140px;
 }
 
 .currency-pill {
@@ -238,8 +288,13 @@ p, span, label {
     border-radius: 2px;
 }
 
+/* Tile Action Buttons */
+.tile-btn-row {
+    margin-bottom: 18px;
+}
+
 .section-header {
-    margin-top: 2rem;
+    margin-top: 2.2rem;
     margin-bottom: 1.2rem;
     padding-bottom: 0.8rem;
     border-bottom: 1px solid #F1F5F9;
@@ -289,20 +344,10 @@ section[data-testid="stSidebar"] {
 }
 
 .stButton button {
-    background: #0F172A !important;
-    color: #FFFFFF !important;
-    border: 1px solid #0F172A !important;
     border-radius: 8px !important;
     font-weight: 400 !important;
     letter-spacing: 0.01em !important;
     transition: all 0.2s ease !important;
-    padding: 0.5rem 1.2rem !important;
-}
-
-.stButton button:hover {
-    background: #334155 !important;
-    border-color: #334155 !important;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08) !important;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -312,15 +357,15 @@ section[data-testid="stSidebar"] {
 # DATA FETCHING WITH CACHING
 # =============================================================================
 @st.cache_data(ttl=180, show_spinner=False)
-def load_all_overview_tiles():
-    """Fetches high-speed overview prices and daily changes for all 8 assets."""
-    return get_all_overview_tiles(period="3mo")
+def load_all_overview_tiles(stocks_dict, period="3mo"):
+    """Fetches high-speed overview prices and daily changes for portfolio assets."""
+    return get_all_overview_tiles(period=period, stocks_dict=stocks_dict)
 
 
 @st.cache_data(ttl=180, show_spinner=False)
-def load_single_asset_data(asset_key: str, period: str):
+def load_single_asset_data(asset_key: str, period: str, stocks_dict):
     """Fetches full historical bars and computes indicators for deep charting."""
-    return fetch_stock_data(asset_key, period=period)
+    return fetch_stock_data(asset_key, period=period, stocks_dict=stocks_dict)
 
 
 # =============================================================================
@@ -341,13 +386,87 @@ st.markdown(
 
 
 # =============================================================================
+# ACTION CONTROLS: ADD STOCKS & MANAGE WATCHLIST
+# =============================================================================
+ctrl_col1, ctrl_col2, ctrl_col3 = st.columns([2.5, 0.8, 0.8])
+
+with ctrl_col1:
+    num_tracked = len(st.session_state.portfolio_stocks)
+    st.markdown(
+        f'<div class="action-bar-title">Market Overview ({num_tracked} Assets Tracked)</div>',
+        unsafe_allow_html=True
+    )
+
+with ctrl_col2:
+    with st.popover("➕ Add Stock", use_container_width=True):
+        st.markdown("##### Add Stock / Asset to Watchlist")
+        new_symbol = st.text_input(
+            "Ticker Symbol",
+            placeholder="e.g. MSFT, TCS.NS, NVDA, TSLA, INFY.NS",
+            help="Enter any ticker recognized by Yahoo Finance. Use .NS for India NSE, .TO for Canada TSX."
+        )
+        new_regime = st.selectbox(
+            "Currency / Hedging Regime",
+            [
+                "Auto-Detect (Recommended)",
+                "Native INR (₹ - Indian Equities)",
+                "CAD Hedged ($ - US Equities)",
+                "Native CAD ($ - TSX)",
+                "Native USD ($)"
+            ]
+        )
+        new_name = st.text_input("Custom Display Name (Optional)", placeholder="e.g. Microsoft")
+        
+        if st.button("Add to Portfolio", type="primary", use_container_width=True):
+            if not new_symbol.strip():
+                st.error("Please enter a valid ticker symbol.")
+            else:
+                with st.spinner(f"Verifying {new_symbol.strip().upper()}..."):
+                    success, msg, cfg = create_stock_config(new_symbol, new_regime, new_name)
+                    if success:
+                        st.session_state.portfolio_stocks[cfg["key"]] = cfg
+                        st.session_state.selected_asset = cfg["key"]
+                        st.session_state.scroll_to_analysis = True
+                        st.cache_data.clear()
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+with ctrl_col3:
+    with st.popover("⚙️ Watchlist", use_container_width=True):
+        st.markdown("##### Manage Watchlist")
+        st.caption("Remove individual stocks or restore initial defaults.")
+        
+        for k, v in list(st.session_state.portfolio_stocks.items()):
+            r_col1, r_col2 = st.columns([0.75, 0.25])
+            with r_col1:
+                st.write(f"{v.get('flag', '🌐')} **{k}** ({v.get('currency_symbol', '$')})")
+            with r_col2:
+                if st.button("✕", key=f"pop_del_{k}", help=f"Remove {k}"):
+                    st.session_state.portfolio_stocks.pop(k, None)
+                    if st.session_state.selected_asset == k:
+                        rem = list(st.session_state.portfolio_stocks.keys())
+                        st.session_state.selected_asset = rem[0] if rem else None
+                    st.cache_data.clear()
+                    st.rerun()
+
+        st.divider()
+        if st.button("🔄 Reset to Default 8 Assets", use_container_width=True):
+            st.session_state.portfolio_stocks = dict(DEFAULT_STOCKS)
+            st.session_state.selected_asset = "HDFCBANK"
+            st.cache_data.clear()
+            st.rerun()
+
+
+# =============================================================================
 # 1. LANDING PAGE: ALL PRICES & CHANGES ARRANGED IN TILES ONLY
 # (RSI and other indicators are strictly excluded here and pushed down below)
 # =============================================================================
 with st.spinner("Streaming live quotes..."):
-    tiles = load_all_overview_tiles()
+    tiles = load_all_overview_tiles(st.session_state.portfolio_stocks, period="3mo")
 
-# Render all 8 tiles in 2 rows of 4 native responsive columns
+# Render all tiles in 4 responsive columns across dynamic rows
 for row_start in range(0, len(tiles), 4):
     row_tiles = tiles[row_start:row_start + 4]
     cols = st.columns(4)
@@ -360,6 +479,7 @@ for row_start in range(0, len(tiles), 4):
             chg_pct = tile["change_pct"]
             p_hi = tile["period_high"]
             p_lo = tile["period_low"]
+            is_active = (tile["key"] == st.session_state.selected_asset)
 
             # Price formatting
             if tile["is_forex"]:
@@ -381,9 +501,11 @@ for row_start in range(0, len(tiles), 4):
             else:
                 pct_pos = 50.0
 
-            # Pure minified card HTML without any leading indentation (prevents markdown <pre><code> bug)
+            active_class = " active-tile" if is_active else ""
+
+            # Pure minified card HTML with data-asset-key attribute for click listener
             card_html = (
-                f'<div class="stock-tile">'
+                f'<div class="stock-tile{active_class}" data-asset-key="{tile["key"]}">'
                 f'<div class="tile-top">'
                 f'<div><div class="tile-ticker">{tile["flag"]} {tile["short_name"]}</div>'
                 f'<div class="tile-name">{tile["company"]}</div></div>'
@@ -399,30 +521,132 @@ for row_start in range(0, len(tiles), 4):
             )
             st.markdown(card_html, unsafe_allow_html=True)
 
+            # Interactive Click & Remove Controls on the Tile
+            btn_col1, btn_col2 = st.columns([0.80, 0.20])
+            with btn_col1:
+                btn_label = f"✓ Selected" if is_active else f"📊 Inspect {tile['short_name']} ↓"
+                btn_type = "primary" if is_active else "secondary"
+                if st.button(btn_label, key=f"sel_{tile['key']}", type=btn_type, use_container_width=True):
+                    st.session_state.selected_asset = tile["key"]
+                    st.session_state.scroll_to_analysis = True
+                    st.rerun()
+
+            with btn_col2:
+                if st.button("✕", key=f"del_{tile['key']}", help=f"Remove {tile['short_name']} from watchlist", use_container_width=True):
+                    st.session_state.portfolio_stocks.pop(tile["key"], None)
+                    if st.session_state.selected_asset == tile["key"]:
+                        remaining = list(st.session_state.portfolio_stocks.keys())
+                        st.session_state.selected_asset = remaining[0] if remaining else None
+                    st.cache_data.clear()
+                    st.rerun()
+
+            st.markdown("<div class='tile-btn-row'></div>", unsafe_allow_html=True)
+
+
+# =============================================================================
+# JAVASCRIPT: MAKE TILES CLICKABLE ANYWHERE & SHIFT FOCUS DOWN
+# =============================================================================
+components.html(
+    """
+    <script>
+    function attachTileListeners() {
+        const doc = window.parent.document;
+        const tiles = doc.querySelectorAll('.stock-tile');
+        tiles.forEach(tile => {
+            if (tile.dataset.hasListener) return;
+            tile.dataset.hasListener = "true";
+            tile.style.cursor = "pointer";
+            
+            tile.addEventListener('click', function(e) {
+                // If clicked on remove or button, let default handler work
+                if (e.target.closest('button')) return;
+                
+                // 1. Immediately smooth scroll down to deep analysis section
+                const target = doc.getElementById('deep-analysis-section');
+                if (target) {
+                    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+                
+                // 2. Trigger the inspect button in the same column
+                const parent = tile.closest('[data-testid="column"], [data-testid="stColumn"]');
+                if (parent) {
+                    const btn = parent.querySelector('button');
+                    if (btn) btn.click();
+                }
+            });
+        });
+    }
+
+    // Attach listeners on load and on DOM mutations
+    attachTileListeners();
+    const observer = new MutationObserver(attachTileListeners);
+    observer.observe(window.parent.document.body, { childList: true, subtree: true });
+    </script>
+    """,
+    height=0,
+    width=0
+)
+
+
+# Handle smooth scroll if triggered via python state
+if st.session_state.get("scroll_to_analysis"):
+    components.html(
+        """
+        <script>
+        setTimeout(function() {
+            var target = window.parent.document.getElementById('deep-analysis-section');
+            if (target) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }, 150);
+        </script>
+        """,
+        height=0,
+        width=0
+    )
+    st.session_state.scroll_to_analysis = False
+
 
 # =============================================================================
 # 2. PUSHED DOWN SECTION: DEEP TECHNICALS, RSI, MACD & AGENT DOSSIER
 # =============================================================================
+st.markdown('<div id="deep-analysis-section" style="scroll-margin-top: 20px;"></div>', unsafe_allow_html=True)
+
 st.markdown(
     '<div class="section-header">'
     '<div class="section-title">Deep Technical Analysis & Charts</div>'
-    '<div class="section-subtitle">Select an asset below to reveal Candlesticks, 12/26 Exponential Moving Averages, RSI (14), MACD Momentum, and AI Agentic Synthesis.</div>'
+    '<div class="section-subtitle">Inspect Candlesticks, 12/26 Exponential Moving Averages, RSI (14), MACD Momentum, and AI Agentic Synthesis.</div>'
     '</div>',
     unsafe_allow_html=True
 )
 
+if not st.session_state.portfolio_stocks:
+    st.warning("No assets currently in watchlist. Use '➕ Add Stock' above to add tickers.")
+    st.stop()
+
 # Asset and Timeframe Selectors
 col_select, col_period, col_btn = st.columns([2.5, 1.2, 1.3])
 
+stock_options = list(st.session_state.portfolio_stocks.keys())
+if st.session_state.selected_asset not in stock_options:
+    st.session_state.selected_asset = stock_options[0]
+
+current_idx = stock_options.index(st.session_state.selected_asset)
+
 with col_select:
-    stock_options = list(TRACKED_STOCKS.keys())
     selected_asset = st.selectbox(
         "Select Asset for Deep Technical Inspection:",
         stock_options,
-        index=0,
-        format_func=lambda x: f"{TRACKED_STOCKS[x]['flag']} {TRACKED_STOCKS[x]['display_name']} [{TRACKED_STOCKS[x]['hedged_label']}]",
+        index=current_idx,
+        key="selected_asset_dropdown",
+        format_func=lambda x: f"{st.session_state.portfolio_stocks[x].get('flag', '🌐')} {st.session_state.portfolio_stocks[x].get('display_name', x)} [{st.session_state.portfolio_stocks[x].get('hedged_label', '')}]",
         label_visibility="collapsed"
     )
+
+# Sync dropdown selection back to session_state if changed directly
+if selected_asset != st.session_state.selected_asset:
+    st.session_state.selected_asset = selected_asset
+    st.rerun()
 
 with col_period:
     selected_period = st.selectbox(
@@ -437,8 +661,12 @@ with col_btn:
 
 # Fetch detailed data for selected asset
 try:
-    df, meta = load_single_asset_data(selected_asset, period=selected_period)
-    signals = analyze_quant_signals(df, selected_asset, meta)
+    df, meta = load_single_asset_data(
+        st.session_state.selected_asset,
+        period=selected_period,
+        stocks_dict=st.session_state.portfolio_stocks
+    )
+    signals = analyze_quant_signals(df, st.session_state.selected_asset, meta)
 
     # Secondary Mini Telemetry Ribbon for the selected asset
     curr_sym = meta["currency_symbol"]
@@ -495,7 +723,7 @@ try:
     st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
 
     # Render Unified 3-Panel Vertical Plotly Chart (Light Mode)
-    fig = create_financial_dashboard_figure(df, selected_asset, meta)
+    fig = create_financial_dashboard_figure(df, st.session_state.selected_asset, meta)
     st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': False})
 
     # Render Vertex AI Agentic Analysis
@@ -513,7 +741,7 @@ try:
         st.info("💡 Tap **'🚀 Run Agentic Analysis'** above to generate the full institutional research dossier and crossover telemetry for this asset.")
 
 except Exception as e:
-    st.error(f"Error analyzing {selected_asset}: {str(e)}")
+    st.error(f"Error analyzing {st.session_state.selected_asset}: {str(e)}")
 
 
 # =============================================================================
@@ -530,10 +758,10 @@ with st.sidebar:
 
     st.markdown("""
     **Portfolio Currency Framework:**
-    - 🇮🇳 **India (NSE)**: `HDFCBANK`, `HCLTECH`, `TITAN` in native **₹ INR**.
-    - 💱 **Foreign Exchange**: `CAD to INR` (1 CAD in **₹ INR**).
-    - 🇨🇦 **Canada (TSX)**: `Shopify` in native **$ CAD**.
-    - 🇺🇸 **USA (NYSE/NASDAQ)**: `BRK-B`, `AAPL`, `UNH` in **$ CAD Hedged** via `USDCAD=X`.
+    - 🇮🇳 **India (NSE)**: Displayed in native **₹ INR**.
+    - 💱 **Foreign Exchange**: e.g. `CAD to INR` (1 CAD in **₹ INR**).
+    - 🇨🇦 **Canada (TSX)**: Displayed in native **$ CAD**.
+    - 🇺🇸 **USA (NYSE/NASDAQ)**: Displayed in **$ CAD Hedged** via `USDCAD=X` or native USD.
     """)
 
     st.markdown("---")
@@ -547,6 +775,6 @@ with st.sidebar:
     - `RSI` = 14-period Wilder Smoothed
     """)
 
-    if st.button("🔄 Clear Cache & Refresh Data"):
+    if st.button("🔄 Clear Cache & Refresh Quotes"):
         st.cache_data.clear()
         st.rerun()

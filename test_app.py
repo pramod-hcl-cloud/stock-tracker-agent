@@ -91,8 +91,45 @@ def run_tests():
         assert len(report) > 300, "Report is suspiciously short!"
         print(f"  ✓ Vertex AI Agent markdown summary generated ({len(report)} characters).")
 
+    # 5. Test Dynamic Stock Management (Add & Remove)
+    print("\n[Testing Dynamic Stock Management & Config Creation]")
+    from quant_engine import create_stock_config
+    
+    # Test valid ticker addition
+    ok, msg, cfg = create_stock_config("MSFT", "CAD Hedged ($ - US Equities)")
+    assert ok is True, f"Failed to create config for MSFT: {msg}"
+    assert cfg["symbol"] == "MSFT"
+    assert cfg["target_currency"] == "CAD"
+    assert cfg["is_cad_hedged"] is True
+    print(f"  ✓ Dynamic stock config created: {cfg['display_name']} ({cfg['target_currency']})")
+    
+    # Test Indian ticker auto-detect
+    ok_inr, msg_inr, cfg_inr = create_stock_config("TCS.NS", "Auto-Detect (Recommended)")
+    assert ok_inr is True, f"Failed to create config for TCS.NS: {msg_inr}"
+    assert cfg_inr["target_currency"] == "INR"
+    assert cfg_inr["currency_symbol"] == "₹"
+    print(f"  ✓ Dynamic Indian stock auto-detected: {cfg_inr['display_name']} ({cfg_inr['currency_symbol']} {cfg_inr['target_currency']})")
+
+    # Test invalid ticker handling
+    ok_bad, msg_bad, _ = create_stock_config("INVALIDXYZ999")
+    assert ok_bad is False, "Expected invalid ticker to fail"
+    print(f"  ✓ Invalid ticker correctly rejected with message: {msg_bad}")
+
+    # Test dynamic portfolio tile extraction
+    custom_portfolio = dict(TRACKED_STOCKS)
+    custom_portfolio["MSFT"] = cfg
+    dynamic_tiles = get_all_overview_tiles("3mo", stocks_dict=custom_portfolio)
+    assert len(dynamic_tiles) == 9, f"Expected 9 tiles, got {len(dynamic_tiles)}"
+    print(f"  ✓ Dynamic tile count verified: {len(dynamic_tiles)} tiles")
+
+    # Test removal
+    del custom_portfolio["MSFT"]
+    tiles_after_del = get_all_overview_tiles("3mo", stocks_dict=custom_portfolio)
+    assert len(tiles_after_del) == 8, f"Expected 8 tiles after deletion, got {len(tiles_after_del)}"
+    print(f"  ✓ Dynamic tile removal verified: back to {len(tiles_after_del)} tiles")
+
     print("\n" + "=" * 65)
-    print("ALL 8 ASSETS (INCLUDING TITAN AND CAD/INR) VERIFIED WITH ZERO ERRORS!")
+    print("ALL TESTS (DEFAULT ASSETS + DYNAMIC MANAGEMENT) PASSED 100%!")
     print("=" * 65)
 
 

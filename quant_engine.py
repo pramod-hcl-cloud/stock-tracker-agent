@@ -147,7 +147,129 @@ def get_usdcad_fx_rate() -> float:
     return 1.4150  # Institutional fallback
 
 
-def fetch_stock_data(asset_key: str, period: str = "3m") -> tuple[pd.DataFrame, dict]:
+DEFAULT_STOCKS = dict(TRACKED_STOCKS)
+
+
+def create_stock_config(
+    symbol: str,
+    regime: str = "Auto-Detect (Recommended)",
+    custom_name: str = ""
+) -> tuple:
+    """
+    Validates ticker with yfinance and constructs configuration dictionary.
+    Returns (success: bool, message: str, config_dict: dict).
+    """
+    sym = symbol.strip().upper()
+    if not sym:
+        return False, "Ticker symbol cannot be empty.", {}
+
+    try:
+        ticker_obj = yf.Ticker(sym)
+        hist = ticker_obj.history(period="5d")
+        if hist is None or hist.empty:
+            return False, f"Could not find market data for '{sym}'. Please verify the ticker symbol (e.g. MSFT, TCS.NS, NVDA).", {}
+    except Exception as e:
+        return False, f"Error validating ticker '{sym}': {str(e)}", {}
+
+    # Extract currency info
+    fast_curr = getattr(getattr(ticker_obj, 'fast_info', None), 'currency', None)
+    if not fast_curr:
+        try:
+            fast_curr = ticker_obj.info.get('currency', 'USD')
+        except Exception:
+            fast_curr = 'USD'
+    fast_curr = str(fast_curr).upper()
+
+    # Company name
+    comp_name = custom_name.strip()
+    if not comp_name:
+        try:
+            comp_name = ticker_obj.info.get('shortName') or ticker_obj.info.get('longName') or sym
+        except Exception:
+            comp_name = sym
+
+    # Clean short name
+    short_name = comp_name.split()[0] if len(comp_name.split()) > 0 else sym
+    if len(short_name) > 14:
+        short_name = short_name[:12] + ".."
+
+    # Currency & Hedging Regime logic
+    if regime == "Native INR (₹ - Indian Equities)" or (
+        "Auto-Detect" in regime and (sym.endswith((".NS", ".BO")) or fast_curr == "INR")
+    ):
+        target_curr = "INR"
+        curr_sym = "₹"
+        base_curr = "INR"
+        exchange = "NSE/BSE (India)"
+        hedged_label = "Native INR"
+        is_cad_hedged = False
+        is_forex = False
+        flag = "🇮🇳"
+    elif regime == "Native CAD ($ - TSX)" or (
+        "Auto-Detect" in regime and (sym.endswith((".TO", ".V")) or fast_curr == "CAD")
+    ):
+        target_curr = "CAD"
+        curr_sym = "$"
+        base_curr = "CAD"
+        exchange = "TSX (Canada)"
+        hedged_label = "Native CAD"
+        is_cad_hedged = False
+        is_forex = False
+        flag = "🇨🇦"
+    elif sym.endswith("=X") or "INR=X" in sym or "CAD=X" in sym:
+        is_forex = True
+        flag = "💱"
+        exchange = "Forex"
+        if "INR" in sym:
+            target_curr = "INR"
+            curr_sym = "₹"
+            base_curr = "CAD"
+            hedged_label = "Forex (INR)"
+        else:
+            target_curr = "USD"
+            curr_sym = "$"
+            base_curr = "USD"
+            hedged_label = "Forex"
+        is_cad_hedged = False
+    elif regime == "Native USD ($)" or ("Auto-Detect" in regime and fast_curr == "USD" and "USD" in regime):
+        target_curr = "USD"
+        curr_sym = "$"
+        base_curr = "USD"
+        exchange = "US Market"
+        hedged_label = "Native USD"
+        is_cad_hedged = False
+        is_forex = False
+        flag = "🇺🇸"
+    else:
+        # Default to CAD Hedged for US / Global equities
+        target_curr = "CAD"
+        curr_sym = "$"
+        base_curr = "USD"
+        exchange = "US Market"
+        hedged_label = "CAD Hedged"
+        is_cad_hedged = True
+        is_forex = False
+        flag = "🇺🇸"
+
+    config = {
+        "key": sym,
+        "symbol": sym,
+        "display_name": f"{comp_name} ({sym})",
+        "short_name": short_name,
+        "company": comp_name,
+        "base_currency": base_curr,
+        "target_currency": target_curr,
+        "currency_symbol": curr_sym,
+        "exchange": exchange,
+        "hedged_label": hedged_label,
+        "is_cad_hedged": is_cad_hedged,
+        "is_forex": is_forex,
+        "flag": flag
+    }
+    return True, f"Added {comp_name} ({sym}) successfully!", config
+
+
+def fetch_stock_data(asset_key: str, period: str = "3m", stocks_dict: dict = None) -> tuple[pd.DataFrame, dict]:
     """
     Fetches market data from yfinance, applies currency conversion / hedging
     according to asset specification (HDFC, HCLTech, TITAN, CAD/INR in INR, Shopify in CAD, US in CAD Hedged),
@@ -159,8 +281,9 @@ def fetch_stock_data(asset_key: str, period: str = "3m") -> tuple[pd.DataFrame, 
     - Histogram = MACD - Signal_Line
     - RSI (14-period)
     """
-    if asset_key in TRACKED_STOCKS:
-        cfg = TRACKED_STOCKS[asset_key]
+    active_stocks = stocks_dict if stocks_dict is not None else TRACKED_STOCKS
+    if asset_key in active_stocks:
+        cfg = active_stocks[asset_key]
         symbol = cfg["symbol"]
         base_curr = cfg["base_currency"]
         target_curr = cfg["target_currency"]
@@ -283,15 +406,16 @@ def fetch_stock_data(asset_key: str, period: str = "3m") -> tuple[pd.DataFrame, 
     return df, meta
 
 
-def get_all_overview_tiles(period: str = "3mo") -> list[dict]:
+def get_all_overview_tiles(period: str = "3mo", stocks_dict: dict = None) -> list[dict]:
     """
     Fetches the overview tile metrics (price, change, percentage, range)
     for all tracked assets to populate the minimalist top landing grid.
     """
+    active_stocks = stocks_dict if stocks_dict is not None else TRACKED_STOCKS
     tiles = []
-    for key in TRACKED_STOCKS.keys():
+    for key in list(active_stocks.keys()):
         try:
-            df, meta = fetch_stock_data(key, period=period)
+            df, meta = fetch_stock_data(key, period=period, stocks_dict=active_stocks)
             if len(df) >= 2:
                 latest = df.iloc[-1]
                 prev = df.iloc[-2]
@@ -327,21 +451,21 @@ def get_all_overview_tiles(period: str = "3mo") -> list[dict]:
                 })
         except Exception as e:
             # Fallback safe tile if network transiently drops for one ticker
-            cfg = TRACKED_STOCKS[key]
+            cfg = active_stocks.get(key, {})
             tiles.append({
                 "key": key,
-                "symbol": cfg["symbol"],
+                "symbol": cfg.get("symbol", key),
                 "short_name": cfg.get("short_name", key),
-                "display_name": cfg["display_name"],
-                "company": cfg["company"],
+                "display_name": cfg.get("display_name", key),
+                "company": cfg.get("company", key),
                 "curr_price": 0.0,
                 "prev_price": 0.0,
                 "change_abs": 0.0,
                 "change_pct": 0.0,
-                "currency_symbol": cfg["currency_symbol"],
-                "target_currency": cfg["target_currency"],
-                "exchange": cfg["exchange"],
-                "hedged_label": cfg["hedged_label"],
+                "currency_symbol": cfg.get("currency_symbol", "$"),
+                "target_currency": cfg.get("target_currency", "USD"),
+                "exchange": cfg.get("exchange", "Global"),
+                "hedged_label": cfg.get("hedged_label", "Market"),
                 "flag": cfg.get("flag", "🌐"),
                 "is_forex": cfg.get("is_forex", False),
                 "period_high": 0.0,
