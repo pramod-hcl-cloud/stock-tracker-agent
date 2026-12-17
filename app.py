@@ -11,10 +11,14 @@ Configured for dynamic multi-currency asset tracking:
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
+import urllib.parse
 from datetime import datetime
 
 from quant_engine import (
     DEFAULT_STOCKS,
+    load_user_watchlist,
+    save_user_watchlist,
+    reset_user_watchlist,
     fetch_stock_data,
     get_all_overview_tiles,
     analyze_quant_signals,
@@ -36,10 +40,18 @@ st.set_page_config(
 
 
 # =============================================================================
-# INITIALIZE SESSION STATE FOR DYNAMIC ASSET PORTFOLIO
+# INITIALIZE SESSION STATE FOR DYNAMIC ASSET PORTFOLIO & PERSISTENCE
 # =============================================================================
+# Handle inspect query param from tile card clicks (e.g. ?inspect=TITAN)
+if "inspect" in st.query_params:
+    target_inspect = st.query_params.get("inspect")
+    if target_inspect and target_inspect in load_user_watchlist():
+        st.session_state.selected_asset = target_inspect
+        st.session_state.scroll_to_analysis = True
+    del st.query_params["inspect"]
+
 if "portfolio_stocks" not in st.session_state:
-    st.session_state.portfolio_stocks = dict(DEFAULT_STOCKS)
+    st.session_state.portfolio_stocks = load_user_watchlist()
 
 if "selected_asset" not in st.session_state:
     st.session_state.selected_asset = "HDFCBANK"
@@ -154,6 +166,21 @@ p, span, label {
     font-weight: 400;
     color: #334155;
     letter-spacing: -0.01em;
+}
+
+/* Tile Link Wrapper */
+a.tile-link {
+    text-decoration: none !important;
+    color: inherit !important;
+    display: block !important;
+}
+
+a.tile-link:hover,
+a.tile-link:focus,
+a.tile-link:active,
+a.tile-link:visited {
+    text-decoration: none !important;
+    color: inherit !important;
 }
 
 /* Interactive Stock Tiles */
@@ -425,6 +452,7 @@ with ctrl_col2:
                     success, msg, cfg = create_stock_config(new_symbol, new_regime, new_name)
                     if success:
                         st.session_state.portfolio_stocks[cfg["key"]] = cfg
+                        save_user_watchlist(st.session_state.portfolio_stocks)
                         st.session_state.selected_asset = cfg["key"]
                         st.session_state.scroll_to_analysis = True
                         st.cache_data.clear()
@@ -445,6 +473,7 @@ with ctrl_col3:
             with r_col2:
                 if st.button("✕", key=f"pop_del_{k}", help=f"Remove {k}"):
                     st.session_state.portfolio_stocks.pop(k, None)
+                    save_user_watchlist(st.session_state.portfolio_stocks)
                     if st.session_state.selected_asset == k:
                         rem = list(st.session_state.portfolio_stocks.keys())
                         st.session_state.selected_asset = rem[0] if rem else None
@@ -453,7 +482,7 @@ with ctrl_col3:
 
         st.divider()
         if st.button("🔄 Reset to Default 8 Assets", use_container_width=True):
-            st.session_state.portfolio_stocks = dict(DEFAULT_STOCKS)
+            st.session_state.portfolio_stocks = reset_user_watchlist()
             st.session_state.selected_asset = "HDFCBANK"
             st.cache_data.clear()
             st.rerun()
@@ -502,9 +531,11 @@ for row_start in range(0, len(tiles), 4):
                 pct_pos = 50.0
 
             active_class = " active-tile" if is_active else ""
+            quoted_key = urllib.parse.quote(tile["key"])
 
-            # Pure minified card HTML with data-asset-key attribute for click listener
+            # Pure minified card HTML with data-asset-key attribute and native anchor link wrapper
             card_html = (
+                f'<a href="?inspect={quoted_key}#deep-analysis-section" target="_self" class="tile-link">'
                 f'<div class="stock-tile{active_class}" data-asset-key="{tile["key"]}">'
                 f'<div class="tile-top">'
                 f'<div><div class="tile-ticker">{tile["flag"]} {tile["short_name"]}</div>'
@@ -518,6 +549,7 @@ for row_start in range(0, len(tiles), 4):
                 f'<div class="range-track"><div class="range-fill" style="width: {pct_pos:.1f}%;"></div></div>'
                 f'</div>'
                 f'</div>'
+                f'</a>'
             )
             st.markdown(card_html, unsafe_allow_html=True)
 
@@ -534,6 +566,7 @@ for row_start in range(0, len(tiles), 4):
             with btn_col2:
                 if st.button("✕", key=f"del_{tile['key']}", help=f"Remove {tile['short_name']} from watchlist", use_container_width=True):
                     st.session_state.portfolio_stocks.pop(tile["key"], None)
+                    save_user_watchlist(st.session_state.portfolio_stocks)
                     if st.session_state.selected_asset == tile["key"]:
                         remaining = list(st.session_state.portfolio_stocks.keys())
                         st.session_state.selected_asset = remaining[0] if remaining else None
@@ -570,8 +603,14 @@ components.html(
                 // 2. Trigger the inspect button in the same column
                 const parent = tile.closest('[data-testid="column"], [data-testid="stColumn"]');
                 if (parent) {
-                    const btn = parent.querySelector('button');
-                    if (btn) btn.click();
+                    const buttons = parent.querySelectorAll('button');
+                    for (let b of buttons) {
+                        const txt = b.innerText || b.textContent || '';
+                        if (txt.includes('Inspect') || txt.includes('Selected')) {
+                            b.click();
+                            break;
+                        }
+                    }
                 }
             });
         });
@@ -631,22 +670,14 @@ stock_options = list(st.session_state.portfolio_stocks.keys())
 if st.session_state.selected_asset not in stock_options:
     st.session_state.selected_asset = stock_options[0]
 
-current_idx = stock_options.index(st.session_state.selected_asset)
-
 with col_select:
     selected_asset = st.selectbox(
         "Select Asset for Deep Technical Inspection:",
         stock_options,
-        index=current_idx,
-        key="selected_asset_dropdown",
+        key="selected_asset",
         format_func=lambda x: f"{st.session_state.portfolio_stocks[x].get('flag', '🌐')} {st.session_state.portfolio_stocks[x].get('display_name', x)} [{st.session_state.portfolio_stocks[x].get('hedged_label', '')}]",
         label_visibility="collapsed"
     )
-
-# Sync dropdown selection back to session_state if changed directly
-if selected_asset != st.session_state.selected_asset:
-    st.session_state.selected_asset = selected_asset
-    st.rerun()
 
 with col_period:
     selected_period = st.selectbox(

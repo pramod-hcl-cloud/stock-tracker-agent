@@ -132,6 +132,80 @@ def run_tests():
     assert len(tiles_after_del) == 8, f"Expected 8 tiles after deletion, got {len(tiles_after_del)}"
     print(f"  ✓ Dynamic tile removal verified: back to {len(tiles_after_del)} tiles")
 
+    # 6. Test Watchlist Disk Persistence
+    print("\n[Testing Watchlist File Persistence]")
+    from quant_engine import load_user_watchlist, save_user_watchlist, reset_user_watchlist
+    
+    # Reset to defaults first
+    init_list = reset_user_watchlist()
+    assert len(init_list) == 8, "Expected 8 default assets"
+    print("  ✓ Watchlist initialized to 8 default assets on disk.")
+    
+    # Save a custom list with MSFT
+    init_list["MSFT"] = cfg
+    save_user_watchlist(init_list)
+    reloaded = load_user_watchlist()
+    assert "MSFT" in reloaded, "Persisted MSFT not found upon reload!"
+    assert len(reloaded) == 9, f"Expected 9 persisted assets, got {len(reloaded)}"
+    print("  ✓ Added stock (MSFT) successfully persisted to user_watchlist.json and reloaded.")
+    
+    # Reset back to 8 institutional defaults
+    final_list = reset_user_watchlist()
+    assert len(final_list) == 8, "Failed to reset watchlist"
+    assert "MSFT" not in final_list, "Reset did not clean custom stock"
+    print("  ✓ Watchlist reset successfully restored initial 8 assets.")
+
+    # 7. Test Dropdown & Tile Inspect Synchronization Logic
+    print("\n[Testing Dropdown & Tile Inspect Synchronization Logic]")
+    from streamlit.testing.v1 import AppTest
+    
+    # Test interaction harness that mirrors app.py state & query param mechanics
+    sync_test_code = """
+import streamlit as st
+from quant_engine import load_user_watchlist
+
+if 'inspect' in st.query_params:
+    target = st.query_params.get('inspect')
+    if target and target in load_user_watchlist():
+        st.session_state.selected_asset = target
+    del st.query_params['inspect']
+
+if 'selected_asset' not in st.session_state:
+    st.session_state.selected_asset = 'HDFCBANK'
+
+stocks = list(load_user_watchlist().keys())
+if st.session_state.selected_asset not in stocks:
+    st.session_state.selected_asset = stocks[0]
+
+# Interactive selectbox
+sel = st.selectbox('Asset', stocks, key='selected_asset')
+st.write(f'Active Asset: {sel}')
+"""
+    at = AppTest.from_string(sync_test_code)
+    at.run()
+    assert at.session_state.selected_asset == "HDFCBANK"
+    assert at.selectbox[0].value == "HDFCBANK"
+    print("  ✓ Initial selection verified as HDFCBANK.")
+
+    # Test query param tile click: ?inspect=TITAN
+    at.query_params["inspect"] = "TITAN"
+    at.run()
+    assert at.session_state.selected_asset == "TITAN"
+    assert at.selectbox[0].value == "TITAN"
+    print("  ✓ Tile click (?inspect=TITAN) properly updated both session_state and dropdown to TITAN.")
+
+    # Test dropdown change to AAPL
+    at.selectbox[0].select("AAPL").run()
+    assert at.session_state.selected_asset == "AAPL"
+    assert at.selectbox[0].value == "AAPL"
+    print("  ✓ User dropdown selection change to AAPL synced session_state to AAPL.")
+
+    # Test dropdown change to Shopify
+    at.selectbox[0].select("Shopify").run()
+    assert at.session_state.selected_asset == "Shopify"
+    assert at.selectbox[0].value == "Shopify"
+    print("  ✓ User dropdown selection change to Shopify synced session_state to Shopify.")
+
     print("\n" + "=" * 65)
     print("ALL TESTS (DEFAULT ASSETS + DYNAMIC MANAGEMENT) PASSED 100%!")
     print("=" * 65)

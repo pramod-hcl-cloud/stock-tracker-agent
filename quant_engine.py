@@ -13,6 +13,8 @@ warnings.filterwarnings("ignore")
 import numpy as np
 import pandas as pd
 import yfinance as yf
+import json
+from pathlib import Path
 from datetime import datetime
 
 # =============================================================================
@@ -148,6 +150,47 @@ def get_usdcad_fx_rate() -> float:
 
 
 DEFAULT_STOCKS = dict(TRACKED_STOCKS)
+WATCHLIST_STORAGE_PATH = Path(__file__).parent / "user_watchlist.json"
+
+
+def load_user_watchlist() -> dict:
+    """
+    Loads saved portfolio watchlist from persistent JSON storage.
+    Falls back to DEFAULT_STOCKS if file does not exist or is invalid.
+    """
+    if WATCHLIST_STORAGE_PATH.exists():
+        try:
+            with open(WATCHLIST_STORAGE_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict) and len(data) > 0:
+                    return data
+        except Exception as e:
+            print(f"Warning: Failed to load user_watchlist.json: {e}")
+    # Initialize persistent storage with defaults if not present
+    save_user_watchlist(DEFAULT_STOCKS)
+    return dict(DEFAULT_STOCKS)
+
+
+def save_user_watchlist(stocks_dict: dict) -> bool:
+    """
+    Saves the portfolio watchlist to persistent JSON storage.
+    """
+    try:
+        with open(WATCHLIST_STORAGE_PATH, "w", encoding="utf-8") as f:
+            json.dump(stocks_dict, f, indent=2, ensure_ascii=False)
+        return True
+    except Exception as e:
+        print(f"Error saving user_watchlist.json: {e}")
+        return False
+
+
+def reset_user_watchlist() -> dict:
+    """
+    Resets the persistent watchlist storage to the institutional default 8 assets.
+    """
+    defaults = dict(DEFAULT_STOCKS)
+    save_user_watchlist(defaults)
+    return defaults
 
 
 def create_stock_config(
@@ -314,12 +357,27 @@ def fetch_stock_data(asset_key: str, period: str = "3m", stocks_dict: dict = Non
     fetch_period = "3mo" if period in ["3m", "3mo"] else period
 
     ticker_obj = yf.Ticker(symbol)
-    try:
-        df = ticker_obj.history(period=fetch_period)
-        if df is None or df.empty:
-            df = ticker_obj.history(period="3mo")
-    except Exception:
-        df = ticker_obj.history(period="3mo")
+    df = None
+    for attempt in range(2):
+        try:
+            df = ticker_obj.history(period=fetch_period)
+            if df is not None and not df.empty:
+                break
+        except Exception:
+            df = None
+        if attempt == 0:
+            import time
+            time.sleep(0.6)
+            fetch_period = "3mo"
+
+    if df is None or df.empty:
+        # Fallback to download function if ticker history fails
+        try:
+            df = yf.download(symbol, period=fetch_period, progress=False)
+            if isinstance(df.columns, pd.MultiIndex):
+                df.columns = df.columns.get_level_values(0)
+        except Exception:
+            pass
 
     if df is None or df.empty:
         raise ValueError(f"No historical price data returned for symbol '{symbol}'.")
